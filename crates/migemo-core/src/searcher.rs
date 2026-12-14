@@ -196,9 +196,7 @@ impl MigemoSearcher {
     /// (e.g. from a separately stored list) and just need highlight ranges.
     pub fn highlight(&self, text: &str, query: &str) -> Vec<usize> {
         let item = self.build_item(text);
-        let query_morae = reading_morae(query);
-        let query_lower = query.to_lowercase();
-        match_item(&item, &query_morae, &query_lower)
+        match_query(&item, &PreparedQuery::new(query))
             .map(|outcome| outcome.positions)
             .unwrap_or_default()
     }
@@ -250,14 +248,13 @@ impl MigemoSearcher {
     /// failing that, as a plain case-insensitive substring (keeps plain
     /// ASCII search working for latin item text).
     pub fn search(&self, query: &str) -> Vec<SearchResult> {
-        let query_morae = reading_morae(query);
-        let query_lower = query.to_lowercase();
+        let query = PreparedQuery::new(query);
 
         self.items
             .iter()
             .enumerate()
             .filter_map(|(index, item)| {
-                match_item(item, &query_morae, &query_lower).map(|outcome| SearchResult {
+                match_query(item, &query).map(|outcome| SearchResult {
                     index,
                     highlight: outcome.positions,
                     score: outcome.score,
@@ -266,6 +263,79 @@ impl MigemoSearcher {
             })
             .collect()
     }
+}
+
+/// One search term decomposed for matching: its reading morae (none when it
+/// carries no romaji) and its lowercase form for the plain-text match.
+struct Term {
+    morae: Vec<String>,
+    lower: String,
+}
+
+impl Term {
+    fn new(text: &str) -> Self {
+        Term {
+            morae: reading_morae(text),
+            lower: text.to_lowercase(),
+        }
+    }
+}
+
+/// A query decomposed once per search: the whole text as typed, plus its
+/// whitespace-separated words for the AND fallback in `match_query`.
+struct PreparedQuery {
+    whole: Term,
+    words: Vec<Term>,
+}
+
+impl PreparedQuery {
+    fn new(query: &str) -> Self {
+        let mut whole = Term::new(query);
+        // The reading decomposition stops at the first space, which would
+        // turn "kanri xyz" into just "kanri". With a space inside, the
+        // whole query can only match as plain text; the words take over.
+        if query.trim().contains(char::is_whitespace) {
+            whole.morae.clear();
+        }
+        PreparedQuery {
+            whole,
+            words: query.split_whitespace().map(Term::new).collect(),
+        }
+    }
+}
+
+/// Match an item against a query. The query as typed is tried first, so a
+/// query with a space in it still finds an item that has the same space
+/// (and keeps its ranking). Failing that, every whitespace-separated word
+/// must match on its own, in any order and place, as in fzf's AND search:
+/// "this pen" hits "This Is A Pen". The combined outcome highlights every
+/// word, adds the word scores, and counts as at-start when the first word
+/// is.
+fn match_query(item: &IndexedItem, query: &PreparedQuery) -> Option<MatchOutcome> {
+    if let Some(outcome) = match_item(item, &query.whole.morae, &query.whole.lower) {
+        return Some(outcome);
+    }
+    if query.words.is_empty() {
+        return None;
+    }
+    let mut positions = Vec::new();
+    let mut score = 0;
+    let mut at_start = false;
+    for (i, word) in query.words.iter().enumerate() {
+        let outcome = match_item(item, &word.morae, &word.lower)?;
+        positions.extend(outcome.positions);
+        score += outcome.score;
+        if i == 0 {
+            at_start = outcome.at_start;
+        }
+    }
+    positions.sort_unstable();
+    positions.dedup();
+    Some(MatchOutcome {
+        positions,
+        score,
+        at_start,
+    })
 }
 
 /// The morae to match `query` by reading, or none when it has no romaji in
@@ -487,6 +557,48 @@ mod tests {
         searcher.add_item("\u{30c6}\u{30a4}\u{30ae}"); // katakana "teigi"
         searcher.add_item("https://github.com/onah");
         assert_eq!(at_start_of(&searcher, "github"), vec![(1, false)]);
+    }
+
+    #[test]
+    fn space_separated_words_must_all_match_in_any_order() {
+        let mut searcher = MigemoSearcher::new(test_dictionary());
+        searcher.add_item("This Is A Pen");
+        searcher.add_item("Pen Case");
+        searcher.add_item("This Is Ink");
+        assert_eq!(at_start_of(&searcher, "this pen"), vec![(0, true)]);
+        assert_eq!(at_start_of(&searcher, "pen this"), vec![(0, false)]);
+        assert_eq!(at_start_of(&searcher, "is a"), vec![(0, false)]);
+        assert_eq!(at_start_of(&searcher, "pen"), vec![(0, false), (1, true)]);
+    }
+
+    #[test]
+    fn query_as_typed_still_wins_when_the_item_has_the_same_space() {
+        let mut searcher = MigemoSearcher::new(test_dictionary());
+        searcher.add_item("my docs");
+        assert_eq!(at_start_of(&searcher, "my d"), vec![(0, true)]);
+    }
+
+    #[test]
+    fn trailing_space_does_not_hide_a_hit() {
+        let mut searcher = MigemoSearcher::new(test_dictionary());
+        searcher.add_item("This Is A Pen");
+        assert_eq!(at_start_of(&searcher, "pen "), vec![(0, false)]);
+        assert!(searcher.search("   ").is_empty());
+    }
+
+    #[test]
+    fn space_separated_words_match_by_reading_and_highlight_each() {
+        let mut searcher = MigemoSearcher::new(test_dictionary());
+        searcher.add_item("memo 管理表");
+        let hits = searcher.search("kanri memo");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].highlight, vec![0, 1, 2, 3, 5, 6]);
+        assert_eq!(
+            searcher.highlight("memo 管理表", "kanri memo"),
+            hits[0].highlight
+        );
+        assert!(searcher.search("kanri nothere").is_empty());
+        assert!(searcher.search("nothere kanri").is_empty());
     }
 
     #[test]
