@@ -21,6 +21,30 @@
 #
 # Add and remove bookmarks with `kanaq-bm add <url>` / `kanaq-bm remove <url>`.
 
+# kanaq and kanaq-bm read and write UTF-8, but Windows PowerShell 5.1 talks to
+# native commands in the console code page (CP932 on Japanese Windows), which
+# garbles non-ASCII text. Switch both pipe encodings to BOM-less UTF-8 while a
+# function runs and restore them afterwards. (PowerShell 7 already defaults
+# to UTF-8; this is harmless there.) Temp files are read and written with the
+# same encoding through System.IO so that no BOM sneaks into the first line.
+function Enter-KanaqUtf8 {
+    $saved = @{
+        Console = [Console]::OutputEncoding
+        Pipe    = $global:OutputEncoding
+    }
+    $utf8 = [System.Text.UTF8Encoding]::new($false)
+    [Console]::OutputEncoding = $utf8
+    $global:OutputEncoding = $utf8
+    return $saved
+}
+
+function Exit-KanaqUtf8 {
+    param($Saved)
+
+    [Console]::OutputEncoding = $Saved.Console
+    $global:OutputEncoding = $Saved.Pipe
+}
+
 function Invoke-KanaqBmPick {
     param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Query)
 
@@ -35,17 +59,20 @@ function Invoke-KanaqBmPick {
         }
     }
 
+    $utf8 = [System.Text.UTF8Encoding]::new($false)
+    $savedEncoding = Enter-KanaqUtf8
     $tmp = New-TemporaryFile
     $selected = $null
     try {
         # One `title<TAB>tags<TAB>url` line per bookmark, most opened first.
-        & $bmBin list | Set-Content -LiteralPath $tmp.FullName
+        $lines = @(& $bmBin list)
         if ($LASTEXITCODE -ne 0) {
             return
         }
+        [System.IO.File]::WriteAllLines($tmp.FullName, [string[]]$lines, $utf8)
 
         if ($queryText) {
-            $hits = @(Get-Content -LiteralPath $tmp.FullName | & $kanaqBin filter -- $queryText)
+            $hits = @([System.IO.File]::ReadAllLines($tmp.FullName, $utf8) | & $kanaqBin filter -- $queryText)
             if ($hits.Count -eq 1) {
                 $selected = $hits[0]
             }
@@ -61,13 +88,14 @@ function Invoke-KanaqBmPick {
             if ($queryText) {
                 $fzfArgs += @('--query', $queryText)
             }
-            $selected = Get-Content -LiteralPath $tmp.FullName |
+            $selected = [System.IO.File]::ReadAllLines($tmp.FullName, $utf8) |
                 & $kanaqBin filter --highlight -- $queryText |
                 fzf @fzfArgs
         }
     }
     finally {
         Remove-Item -LiteralPath $tmp.FullName -ErrorAction SilentlyContinue
+        Exit-KanaqUtf8 $savedEncoding
     }
 
     if ($selected) {
