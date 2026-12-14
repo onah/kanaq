@@ -106,6 +106,8 @@ above.
 
 `kanaq filter` is a thin stdin -> stdout filter built for fzf's `--bind change:reload(...)` hook: it reads candidate lines from stdin, ranks them against a query with the `migemo-core` matcher, and prints the survivors highest-score-first (optionally ANSI-highlighted). Paired with the zsh widget in `shell/zsh/kanaq-cd.zsh`, it's a migemo-aware replacement for fzf's own Alt+C (`fzf-cd-widget`): search subdirectories under the current directory and `cd` into the one you pick.
 
+Like fzf, a query with spaces matches when every word matches (`this pen` finds `This Is A Pen`), and ASCII text also matches loosely, with the query's characters in order but not adjacent (`TIPen` finds `This Is A Pen`). Exact and prefix hits always rank above loose ones, and Japanese readings are matched contiguously only.
+
 ### Setup
 
 1. Build it and put it on `$PATH`:
