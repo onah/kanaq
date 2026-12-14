@@ -1,4 +1,5 @@
 use super::dictionary::SkkDictionary;
+use super::fuzzy::fuzzy_match;
 use super::romaji::{hiragana_to_morae_with_spans, katakana_to_hiragana, query_to_morae};
 use std::ops::Range;
 
@@ -103,6 +104,7 @@ fn score_match(matched_len: usize, start: usize, total_len: usize) -> i64 {
 pub struct MigemoSearcher {
     dictionary: SkkDictionary,
     items: Vec<IndexedItem>,
+    fuzzy: bool,
 }
 
 impl MigemoSearcher {
@@ -110,7 +112,17 @@ impl MigemoSearcher {
         Self {
             dictionary,
             items: Vec::new(),
+            fuzzy: false,
         }
+    }
+
+    /// Also accept ASCII text that holds the query's chars in order but not
+    /// next to each other, as fzf does ("tipen" hits "This Is A Pen"), ranked
+    /// below every contiguous hit. Off by default: it suits a filter list
+    /// but not tab completion, where a loose hit would be a surprise.
+    pub fn with_fuzzy(mut self, fuzzy: bool) -> Self {
+        self.fuzzy = fuzzy;
+        self
     }
 
     /// Register a searchable text, computing and storing its mora list.
@@ -196,7 +208,7 @@ impl MigemoSearcher {
     /// (e.g. from a separately stored list) and just need highlight ranges.
     pub fn highlight(&self, text: &str, query: &str) -> Vec<usize> {
         let item = self.build_item(text);
-        match_query(&item, &PreparedQuery::new(query))
+        match_query(&item, &PreparedQuery::new(query), self.fuzzy)
             .map(|outcome| outcome.positions)
             .unwrap_or_default()
     }
@@ -249,12 +261,13 @@ impl MigemoSearcher {
     /// ASCII search working for latin item text).
     pub fn search(&self, query: &str) -> Vec<SearchResult> {
         let query = PreparedQuery::new(query);
+        let fuzzy = self.fuzzy;
 
         self.items
             .iter()
             .enumerate()
             .filter_map(|(index, item)| {
-                match_query(item, &query).map(|outcome| SearchResult {
+                match_query(item, &query, fuzzy).map(|outcome| SearchResult {
                     index,
                     highlight: outcome.positions,
                     score: outcome.score,
@@ -311,18 +324,21 @@ impl PreparedQuery {
 /// "this pen" hits "This Is A Pen". The combined outcome highlights every
 /// word, adds the word scores, and counts as at-start when the first word
 /// is.
-fn match_query(item: &IndexedItem, query: &PreparedQuery) -> Option<MatchOutcome> {
-    if let Some(outcome) = match_item(item, &query.whole.morae, &query.whole.lower) {
+fn match_query(item: &IndexedItem, query: &PreparedQuery, fuzzy: bool) -> Option<MatchOutcome> {
+    if let Some(outcome) = match_item(item, &query.whole, fuzzy) {
         return Some(outcome);
     }
-    if query.words.is_empty() {
+    // A query that is one word is the whole query, already tried.
+    if query.words.is_empty()
+        || (query.words.len() == 1 && query.words[0].lower == query.whole.lower)
+    {
         return None;
     }
     let mut positions = Vec::new();
     let mut score = 0;
     let mut at_start = false;
     for (i, word) in query.words.iter().enumerate() {
-        let outcome = match_item(item, &word.morae, &word.lower)?;
+        let outcome = match_item(item, word, fuzzy)?;
         positions.extend(outcome.positions);
         score += outcome.score;
         if i == 0 {
@@ -355,11 +371,8 @@ fn reading_morae(query: &str) -> Vec<String> {
 /// its highlight positions and a relevance score on a hit. Shared by
 /// `search` (over stored items) and `highlight` (over a freshly-built,
 /// unstored item).
-fn match_item(
-    item: &IndexedItem,
-    query_morae: &[String],
-    query_lower: &str,
-) -> Option<MatchOutcome> {
+fn match_item(item: &IndexedItem, term: &Term, fuzzy: bool) -> Option<MatchOutcome> {
+    let (query_morae, query_lower) = (term.morae.as_slice(), term.lower.as_str());
     let at_start = matches_at_start(item, query_morae, query_lower);
 
     if let Some(start) = find_mora_window(&item.morae, query_morae) {
@@ -381,7 +394,51 @@ fn match_item(
         });
     }
 
+    if fuzzy && is_fuzzy_query(query_lower) {
+        return fuzzy_outcome(item, query_lower, at_start);
+    }
+
     None
+}
+
+/// Fuzzy matching takes a single ASCII word, which also keeps it clear of
+/// whole queries holding a space (those are matched word by word).
+fn is_fuzzy_query(query_lower: &str) -> bool {
+    !query_lower.is_empty()
+        && query_lower
+            .chars()
+            .all(|c| c.is_ascii() && !c.is_ascii_whitespace())
+}
+
+/// The best fuzzy match of `query_lower` inside any one ASCII run of the
+/// item's text. Runs are not joined: chars on both sides of Japanese text
+/// are not neighbors by reading.
+fn fuzzy_outcome(item: &IndexedItem, query_lower: &str, at_start: bool) -> Option<MatchOutcome> {
+    let chars: Vec<char> = item.text.chars().collect();
+    let query: Vec<char> = query_lower.chars().collect();
+    let mut best: Option<MatchOutcome> = None;
+    let mut start = 0;
+    while start < chars.len() {
+        if !chars[start].is_ascii() {
+            start += 1;
+            continue;
+        }
+        let end = chars[start..]
+            .iter()
+            .position(|c| !c.is_ascii())
+            .map_or(chars.len(), |p| start + p);
+        if let Some((score, positions)) = fuzzy_match(&chars[start..end], &query)
+            && best.as_ref().is_none_or(|b| score > b.score)
+        {
+            best = Some(MatchOutcome {
+                positions: positions.into_iter().map(|p| p + start).collect(),
+                score,
+                at_start,
+            });
+        }
+        start = end;
+    }
+    best
 }
 
 /// True if the query matches from the item's first char, either by reading
@@ -599,6 +656,56 @@ mod tests {
         );
         assert!(searcher.search("kanri nothere").is_empty());
         assert!(searcher.search("nothere kanri").is_empty());
+    }
+
+    fn fuzzy_searcher() -> MigemoSearcher {
+        MigemoSearcher::new(test_dictionary()).with_fuzzy(true)
+    }
+
+    #[test]
+    fn fuzzy_hits_initials_across_words() {
+        let mut searcher = fuzzy_searcher();
+        searcher.add_item("This Is A Pen");
+        searcher.add_item("Pen Case");
+        let hits = searcher.search("TIPen");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].index, 0);
+        assert_eq!(hits[0].highlight, vec![0, 5, 10, 11, 12]);
+    }
+
+    #[test]
+    fn fuzzy_is_off_unless_asked_for() {
+        let mut searcher = MigemoSearcher::new(test_dictionary());
+        searcher.add_item("This Is A Pen");
+        assert!(searcher.search("tipen").is_empty());
+    }
+
+    #[test]
+    fn fuzzy_hit_ranks_below_a_contiguous_hit() {
+        let mut searcher = fuzzy_searcher();
+        searcher.add_item("p-e-n");
+        searcher.add_item("zzpen");
+        let hits = searcher.search("pen");
+        let score = |i: usize| hits.iter().find(|h| h.index == i).unwrap().score;
+        assert_eq!(hits.len(), 2);
+        assert!(score(1) > score(0));
+    }
+
+    #[test]
+    fn fuzzy_does_not_reach_across_japanese_text() {
+        let mut searcher = fuzzy_searcher();
+        searcher.add_item("ab\u{7ba1}\u{7406}cd"); // ab + kanri + cd
+        searcher.add_item("abXcd");
+        let hits: Vec<usize> = searcher.search("bd").iter().map(|h| h.index).collect();
+        assert_eq!(hits, vec![1]);
+    }
+
+    #[test]
+    fn fuzzy_words_combine_with_and() {
+        let mut searcher = fuzzy_searcher();
+        searcher.add_item("This Is A Pen");
+        assert_eq!(searcher.search("tia pn").len(), 1);
+        assert!(searcher.search("tia xyz").is_empty());
     }
 
     #[test]

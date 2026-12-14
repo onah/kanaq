@@ -7,6 +7,7 @@
 //! regex alternation cannot do.
 
 mod dictionary;
+mod fuzzy;
 mod loader;
 mod romaji;
 mod searcher;

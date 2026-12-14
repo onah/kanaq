@@ -31,7 +31,7 @@ pub fn filter_lines(
         return lines.to_vec();
     }
 
-    let mut searcher = MigemoSearcher::new(dict);
+    let mut searcher = MigemoSearcher::new(dict).with_fuzzy(true);
     for line in lines {
         searcher.add_item(line);
     }
@@ -133,6 +133,26 @@ mod tests {
         let lines = vec!["言語".to_string(), "other".to_string()];
         let out = filter_lines(&lines, "gengo", test_dictionary(), false);
         assert_eq!(out, vec!["言語"]);
+    }
+
+    #[test]
+    fn initials_and_spaced_words_hit_across_words() {
+        let lines = vec!["This Is A Pen".to_string(), "Pen Case".to_string()];
+        assert_eq!(
+            filter_lines(&lines, "TIPen", empty_dict(), false),
+            vec!["This Is A Pen"]
+        );
+        assert_eq!(
+            filter_lines(&lines, "pen this", empty_dict(), false),
+            vec!["This Is A Pen"]
+        );
+    }
+
+    #[test]
+    fn contiguous_hit_outranks_a_fuzzy_hit() {
+        let lines = vec!["p-e-n".to_string(), "pen".to_string()];
+        let out = filter_lines(&lines, "pen", empty_dict(), false);
+        assert_eq!(out, vec!["pen", "p-e-n"]);
     }
 
     #[test]
