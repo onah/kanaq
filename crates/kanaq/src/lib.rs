@@ -4,3 +4,4 @@
 pub mod annotate;
 pub mod complete;
 pub mod filter;
+pub mod walk;
