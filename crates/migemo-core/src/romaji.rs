@@ -106,7 +106,7 @@ fn last_vowel(mora: &str) -> char {
 /// [`youon_mora`], and [`lookup_plain_token`] all read from [`MORAE`]
 /// instead of keeping three hand-maintained tables in sync.
 ///
-/// `じ`/`ぢ` share the canonical spelling "zi" (with "ji" as an alias),
+/// `じ`/`ぢ` share the Hepburn spelling "ji" (with "zi" as an alias),
 /// mirroring how `ず`/`づ` already share "zu" — they're homophones in
 /// modern Japanese, so a query should hit either kana. `てぃ`/`でぃ`/`とぅ`
 /// use the extended spellings "thi"/"dhi"/"twu" rather than "ti"/"di"/"tu",
@@ -183,12 +183,12 @@ const MORAE: &[MoraDef] = &[
     m("げ", "ge", &[]),
     m("ご", "go", &[]),
     m("ざ", "za", &[]),
-    m("じ", "zi", &["ji"]),
+    m("じ", "ji", &["zi"]),
     m("ず", "zu", &[]),
     m("ぜ", "ze", &[]),
     m("ぞ", "zo", &[]),
     m("だ", "da", &[]),
-    m("ぢ", "zi", &["di"]),
+    m("ぢ", "ji", &["di"]),
     m("づ", "zu", &[]),
     m("で", "de", &[]),
     m("ど", "do", &[]),
@@ -483,13 +483,13 @@ mod tests {
 
     #[test]
     fn ji_and_zi_are_homophones_of_di() {
-        // じ/ぢ share the canonical spelling "zi" (like ず/づ share "zu"),
-        // so "ji" (alias of じ) and "di" (alias of ぢ) both normalize to it.
-        assert_eq!(query_to_morae("ji"), vec!["zi"]);
-        assert_eq!(query_to_morae("zi"), vec!["zi"]);
-        assert_eq!(query_to_morae("di"), vec!["zi"]);
-        assert_eq!(hiragana_to_morae("じ"), vec!["zi"]);
-        assert_eq!(hiragana_to_morae("ぢ"), vec!["zi"]);
+        // じ/ぢ share the canonical spelling "ji" (like ず/づ share "zu"),
+        // so "zi" (alias of じ) and "di" (alias of ぢ) both normalize to it.
+        assert_eq!(query_to_morae("ji"), vec!["ji"]);
+        assert_eq!(query_to_morae("zi"), vec!["ji"]);
+        assert_eq!(query_to_morae("di"), vec!["ji"]);
+        assert_eq!(hiragana_to_morae("じ"), vec!["ji"]);
+        assert_eq!(hiragana_to_morae("ぢ"), vec!["ji"]);
     }
 
     #[test]
@@ -504,7 +504,7 @@ mod tests {
         assert_eq!(query_to_morae("twu"), vec!["twu"]);
 
         assert_eq!(query_to_morae("ti"), vec!["chi"]);
-        assert_eq!(query_to_morae("di"), vec!["zi"]);
+        assert_eq!(query_to_morae("di"), vec!["ji"]);
         assert_eq!(query_to_morae("tu"), vec!["tsu"]);
     }
 }

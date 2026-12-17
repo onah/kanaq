@@ -12,35 +12,21 @@ use migemo_core::MigemoSearcher;
 /// search: "202610_te" still hits, and so does a kanji typed through an IME
 /// when the dictionary has no reading for it.
 ///
-/// Morae are spelled the way `migemo-core` indexes them (Hepburn: shi, chi,
-/// tsu, fu), except that the "ji" sound comes out as "ji" rather than the
-/// index's "zi", since Hepburn typists would never reach "zi".
+/// Morae are spelled the way `migemo-core` indexes them, which is Hepburn
+/// (shi, chi, tsu, fu, ji).
 pub fn reading(searcher: &MigemoSearcher, line: &str) -> String {
     let mut out = String::with_capacity(line.len() * 2);
     for segment in searcher.inspect(line) {
         let romaji = segment.morae.concat();
         // A segment that reads as itself (ASCII and symbols, lowercased by
         // the index) or not at all (unknown kanji) is kept as written.
-        if segment.morae.is_empty() || romaji == segment.text.to_lowercase() {
+        if romaji.is_empty() || romaji == segment.text.to_lowercase() {
             out.push_str(&segment.text);
         } else {
-            for mora in &segment.morae {
-                out.push_str(hepburn(mora));
-            }
+            out.push_str(&romaji);
         }
     }
     out
-}
-
-/// The Hepburn spelling of an indexed mora. The index spells the "ji" sound
-/// (and its sokuon-doubled form) "zi", sharing it between its two kana the
-/// way "zu" is shared; every other mora is already in Hepburn.
-fn hepburn(mora: &str) -> &str {
-    match mora {
-        "zi" => "ji",
-        "zzi" => "jji",
-        other => other,
-    }
 }
 
 #[cfg(test)]
@@ -82,7 +68,7 @@ mod tests {
     }
 
     #[test]
-    fn ji_is_spelled_in_hepburn() {
+    fn morae_are_spelled_in_hepburn() {
         // "\u{3058}\u{3080}" reads jimu, "\u{3071}\u{3063}\u{3058}" reads paji
         // with a sokuon before ji.
         assert_eq!(reading(&searcher(), "\u{3058}\u{3080}"), "jimu");
