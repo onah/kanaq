@@ -176,6 +176,46 @@ later). fzf's fuzzy matching gives more stray hits than `kanaq filter`, and
 other spellings (`si` for `shi`) don't match; see
 `docs/new_function_design_ja.md` for when to use which.
 
+### fzf's Ctrl-T and Alt-C (zsh)
+
+`shell/zsh/kanaq-fzf.zsh` keeps fzf's own widgets and only changes what they
+list: `FZF_CTRL_T_COMMAND` / `FZF_ALT_C_COMMAND` get piped through
+`kanaq annotate`, and the options above are added to `FZF_CTRL_T_OPTS` /
+`FZF_ALT_C_OPTS`. Source it after fzf's integration:
+
+```zsh
+source <(fzf --zsh)
+source /path/to/kanaq/shell/zsh/kanaq-fzf.zsh
+```
+
+Left unset, the commands list everything under the current directory with
+`find` (skipping `.git` and `node_modules`); set them before sourcing to
+use your own listing (e.g. `fd`), which gets piped through
+`kanaq annotate` too.
+
+`kanaq-cd` (below) also binds Alt+C if you ask it to; pick one of the two
+for that key.
+
+### zoxide (zsh)
+
+`shell/zsh/kanaq-z.zsh` adds `kanaq-z` and `kanaq-zi`, which pick from
+zoxide's database (`zoxide query --list`, most frecent first) by reading.
+zoxide still records every `cd` through its own hook.
+
+```zsh
+eval "$(zoxide init zsh)"
+source /path/to/kanaq/shell/zsh/kanaq-z.zsh
+alias z=kanaq-z zi=kanaq-zi
+```
+
+- `kanaq-z keihi` jumps to the most frecent directory whose reading holds
+  every word, the last word within the last path component (as zoxide
+  does). Words match as contiguous substrings, since nothing is shown
+  before the jump. No argument goes home; `-` or an existing path is a
+  plain `cd`.
+- `kanaq-zi [query]` opens fzf (fuzzy, ties broken by frecency); with a
+  query that leaves one match, it jumps without opening fzf.
+
 ## Bookmarks: kanaq-bm
 
 Bookmarks live in `bookmarks.toml` in the same data directory as the
@@ -245,6 +285,14 @@ a recording opener instead of the browser):
 ```bash
 cargo build --release -p kanaq -p kanaq-bm
 zsh tests/zsh-bookmarks.zsh
+```
+
+fzf's Ctrl-T / Alt-C and the zoxide jumps have one too (a few seconds;
+a fixture tree and a fake zoxide):
+
+```bash
+cargo build --release -p kanaq
+zsh tests/zsh-fzf.zsh
 ```
 
 To see how `migemo-core` reads a text and decomposes a query:

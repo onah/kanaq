@@ -82,6 +82,7 @@ kanaq/
   - あいまい一致は `kanaq filter` のみ。日本語の読みには適用しない（誤ヒットが増えるため）。Tab 補完は無効
 - `kanaq annotate`（2026-12-17）：各行に読みのローマ字を2列目として付け足す。照合は fzf の通常の検索に任せる（下の「fzf の通常検索との統合」）
 - `kanaq-cd`：引数で検索語を渡せる（`j keihi`）。候補が1件なら fzf を開かずに移動する
+- zsh への組み込み（2026-12-17）：fzf 標準の Ctrl-T / Alt-C と zoxide（`kanaq-z` / `kanaq-zi`）。下の「zsh への組み込み」
 - `kanaq-bm`（ブックマーク）：`list` / `path` / `open` / `add` / `remove` とシェル連携（`bm` / `bme`）
 - 自動テスト：`cargo test` に加え、疑似端末で zsh を動かす `tests/zsh-completion.zsh` と `tests/zsh-bookmarks.zsh`
 
@@ -95,9 +96,9 @@ kanaq/
 │   └── kanaq-bm/        exe: list / path / open / add / remove
 ├── shell/
 │   ├── powershell/      kanaq-cd.ps1 / kanaq-bm.ps1 / cd-completion.ps1（モジュール化は未実施）
-│   ├── zsh/             kanaq-cd.zsh / kanaq-bm.zsh / _cd / _kanaq_files
+│   ├── zsh/             kanaq-cd.zsh / kanaq-bm.zsh / kanaq-fzf.zsh / kanaq-z.zsh / _cd / _kanaq_files
 │   └── fish/            cd.fish
-├── tests/               zsh-completion.zsh / zsh-bookmarks.zsh
+├── tests/               zsh-completion.zsh / zsh-bookmarks.zsh / zsh-fzf.zsh
 └── docs/
 ```
 
@@ -152,11 +153,20 @@ find . -type d | kanaq annotate |
   - 自作すれば誤ヒットは減る。一方で、Windows の端末の扱いや fzf の機能の作り直しが重く、一度撤去した TUI（`tui-final`）を作り直すことになる
   - `annotate` を実際に使ってみて、精度が足りないと分かったら改めて検討する（照合は `migemo-core` をそのまま使える）
 
+### zsh への組み込み（2026-12-17）
+
+- `shell/zsh/kanaq-fzf.zsh`：fzf 標準の Ctrl-T / Alt-C はそのまま使い、候補を出すコマンド（`FZF_CTRL_T_COMMAND` / `FZF_ALT_C_COMMAND`）の出力を `kanaq annotate` に通し、`*_OPTS` に読みの列を検索するオプションを足す
+  - 利用者が自分のコマンド（`fd` など）を設定していれば、それも `kanaq annotate` に通す。空文字で無効にしている場合は触らない
+- `shell/zsh/kanaq-z.zsh`：zoxide の記録（`cd` の監視と頻度の計算）は zoxide に任せ、選び方だけを変える
+  - `kanaq-z`：選んだ結果を見せずに移動するため、fzf の完全一致（`--exact`）で照合し、頻度の高い順に最初の一致へ移動する。zoxide と同じく、最後の語はパスの最後の部分（の読み）に含まれる必要がある
+  - `kanaq-zi`：fzf のあいまい検索。同点は頻度の高い順。検索語を渡して一致が1件なら fzf を開かない
+- テスト：`tests/zsh-fzf.zsh`（偽の zoxide を使い、利用者の環境に依存しない）
+
 # 今後の課題
 
-- **`kanaq annotate` のシェル連携**
-  - zsh：fzf 標準の Ctrl-T / Alt-C（`FZF_CTRL_T_COMMAND` などの環境変数）と zoxide（`zoxide query -l`）への組み込み例。あわせて `tests/` に端末を使ったテストを足す
-  - PowerShell：同じ連携。5.1 では外部コマンドどうしのパイプの文字コードに注意する
+- **`kanaq annotate` の PowerShell 連携**（zsh 版は完了。下の「zsh への組み込み」）
+  - PSFzf などの Ctrl-T / Alt-C 相当と zoxide に、zsh 版と同じ形で組み込む
+  - 5.1 では外部コマンドどうしのパイプの文字コードに注意する
 
 - **PowerShell 5.1 への対応と Windows 実機での確認**（業務マシンで使う前に必要）
   - PowerShell のスクリプトは、開発環境（mac）に PowerShell がないため、まだ一度も動かしていない

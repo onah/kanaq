@@ -38,5 +38,8 @@
   Add a case to its `cases` array for every regression found.
 - After any change to `kanaq-bm` or `shell/zsh/kanaq-bm.zsh`:
   `cargo build --release -p kanaq -p kanaq-bm && zsh tests/zsh-bookmarks.zsh`.
+- After any change to `kanaq annotate`, `shell/zsh/kanaq-fzf.zsh`, or
+  `shell/zsh/kanaq-z.zsh`:
+  `cargo build --release -p kanaq && zsh tests/zsh-fzf.zsh`.
 - PowerShell scripts cannot be run on the development machine (no `pwsh`);
   say so explicitly when changing them.
