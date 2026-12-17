@@ -47,12 +47,22 @@ fn unpack_range(value: u64) -> (usize, usize) {
 /// collide with real content.
 const MORA_SEPARATOR: char = ',';
 
+/// Leads every compiled dictionary. The compiled format stores morae as
+/// already-spelled romaji, so a cache written before a spelling change in
+/// `romaji.rs` would silently disagree with queries spelled the new way.
+/// Bump the number whenever the format or any mora spelling changes: an old
+/// cache is then rejected and rebuilt from the source dictionary.
+const FORMAT_TAG: &[u8; 8] = b"kanaqd02";
+
 /// Error returned by [`SkkDictionary::from_compiled_bytes`] when the input
 /// isn't a valid compiled dictionary (e.g. a truncated or corrupted cache
 /// file). Callers driving a cache (like `kanaq complete`) should treat this
 /// as "rebuild the cache", not a fatal error.
 #[derive(Debug)]
 pub enum CompiledDictError {
+    /// Written by another version of the format (or not a compiled
+    /// dictionary at all).
+    UnknownFormat,
     Truncated,
     InvalidFst(fst::Error),
 }
@@ -60,6 +70,9 @@ pub enum CompiledDictError {
 impl fmt::Display for CompiledDictError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            CompiledDictError::UnknownFormat => {
+                write!(f, "compiled dictionary is in an unknown format")
+            }
             CompiledDictError::Truncated => write!(f, "compiled dictionary bytes are truncated"),
             CompiledDictError::InvalidFst(e) => write!(f, "invalid compiled dictionary fst: {e}"),
         }
@@ -98,7 +111,8 @@ impl SkkDictionary {
     /// [`SkkDictionary::from_compiled_bytes`]: an `fst::Map` of word ->
     /// packed `(offset, len)` into a trailing blob of comma-joined mora
     /// strings, an 8-byte little-endian length prefix in front of the fst
-    /// bytes so a reader knows where the fst ends and the blob begins.
+    /// bytes so a reader knows where the fst ends and the blob begins, and
+    /// [`FORMAT_TAG`] in front of everything.
     pub fn compile(&self) -> Vec<u8> {
         let (fst_bytes, morae_blob): (Vec<u8>, Vec<u8>) = match &self.backend {
             Backend::Map(map) => {
@@ -123,7 +137,8 @@ impl SkkDictionary {
             }
         };
 
-        let mut out = Vec::with_capacity(8 + fst_bytes.len() + morae_blob.len());
+        let mut out = Vec::with_capacity(FORMAT_TAG.len() + 8 + fst_bytes.len() + morae_blob.len());
+        out.extend_from_slice(FORMAT_TAG);
         out.extend_from_slice(&(fst_bytes.len() as u64).to_le_bytes());
         out.extend_from_slice(&fst_bytes);
         out.extend_from_slice(&morae_blob);
@@ -132,6 +147,9 @@ impl SkkDictionary {
 
     /// Load a dictionary previously produced by [`SkkDictionary::compile`].
     pub fn from_compiled_bytes(bytes: &[u8]) -> Result<Self, CompiledDictError> {
+        let bytes = bytes
+            .strip_prefix(FORMAT_TAG)
+            .ok_or(CompiledDictError::UnknownFormat)?;
         let header: [u8; 8] = bytes
             .get(..8)
             .and_then(|s| s.try_into().ok())
@@ -374,9 +392,21 @@ mod tests {
 
     #[test]
     fn from_compiled_bytes_rejects_truncated_header() {
+        let mut bytes = FORMAT_TAG.to_vec();
+        bytes.extend_from_slice(&[1, 2, 3]);
         assert!(matches!(
-            SkkDictionary::from_compiled_bytes(&[1, 2, 3]),
+            SkkDictionary::from_compiled_bytes(&bytes),
             Err(CompiledDictError::Truncated)
+        ));
+    }
+
+    #[test]
+    fn from_compiled_bytes_rejects_another_format_version() {
+        let mut bytes = SkkDictionary::from_bytes(&encode_euc_jp(sample_text())).compile();
+        bytes[FORMAT_TAG.len() - 1] ^= 1;
+        assert!(matches!(
+            SkkDictionary::from_compiled_bytes(&bytes),
+            Err(CompiledDictError::UnknownFormat)
         ));
     }
 
@@ -384,7 +414,8 @@ mod tests {
     fn from_compiled_bytes_rejects_bytes_shorter_than_declared_fst() {
         let source = SkkDictionary::from_bytes(&encode_euc_jp(sample_text()));
         let bytes = source.compile();
-        let fst_len = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
+        let header = &bytes[FORMAT_TAG.len()..FORMAT_TAG.len() + 8];
+        let fst_len = u64::from_le_bytes(header.try_into().unwrap()) as usize;
         assert!(
             fst_len > 4,
             "fixture too small for this test to be meaningful"
@@ -393,7 +424,7 @@ mod tests {
         // Cut off partway through the fst region itself (not just the
         // trailing mora blob), so `rest.len() < fst_len` and the header's
         // claim can't be satisfied.
-        let truncated = &bytes[..8 + fst_len / 2];
+        let truncated = &bytes[..FORMAT_TAG.len() + 8 + fst_len / 2];
         assert!(matches!(
             SkkDictionary::from_compiled_bytes(truncated),
             Err(CompiledDictError::Truncated)

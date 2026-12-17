@@ -37,7 +37,8 @@ Place `SKK-JISYO.L` (EUC-JP encoded) in the shared data directory:
 - Linux: `~/.local/share/kanaq/`
 
 A compiled cache (`SKK-JISYO.L.compiled`) is created next to it on first
-use. The dictionary can be downloaded from
+use, and rebuilt automatically when the dictionary is newer or the cache
+was written by a kanaq with a different cache format. The dictionary can be downloaded from
 `https://github.com/skk-dev/dict/blob/master/SKK-JISYO.L`.
 
 Upgrading from the old layout: the data directory used to be named after
