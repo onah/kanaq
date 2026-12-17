@@ -20,6 +20,8 @@ Crates live under `crates/`; shell integration scripts live under
     adapters in `shell/`)
   - `kanaq annotate`: appends each stdin line's romaji reading as a second
     column, so fzf's own (streaming) matcher can search it
+  - `kanaq walk`: lists the paths under a directory, shallowest first (a
+    `find` stand-in for Windows)
 - `kanaq-bm`: bookmarks picked with fzf (see [Bookmarks](#bookmarks-kanaq-bm));
   a separate binary because fetching page titles needs HTTP/TLS
 
@@ -215,6 +217,29 @@ alias z=kanaq-z zi=kanaq-zi
   plain `cd`.
 - `kanaq-zi [query]` opens fzf (fuzzy, ties broken by frecency); with a
   query that leaves one match, it jumps without opening fzf.
+
+### PowerShell
+
+The same two pieces exist for PowerShell (5.1 and 7; not yet tried on a
+real Windows machine). The paths come from `kanaq walk`, which lists them
+shallowest first, skips `.git` and `node_modules`, and does not follow
+links or junctions.
+
+```powershell
+# Ctrl+t inserts paths, Alt+c changes directory
+. /path/to/kanaq/shell/powershell/kanaq-fzf.ps1
+Set-KanaqFzfKeyHandler
+
+# after zoxide's own init
+. /path/to/kanaq/shell/powershell/kanaq-z.ps1
+Set-Alias z Invoke-KanaqZ
+Set-Alias zi Invoke-KanaqZi
+```
+
+fzf runs the listing (`kanaq walk | kanaq annotate`) itself through
+cmd.exe, so the paths never pass through PowerShell's pipeline. Set
+`$env:FZF_CTRL_T_COMMAND` / `$env:FZF_ALT_C_COMMAND` (a cmd.exe command) to
+list paths your own way. `z -` needs PowerShell 7.
 
 ## Bookmarks: kanaq-bm
 

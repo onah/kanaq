@@ -83,6 +83,7 @@ kanaq/
 - `kanaq annotate`（2026-12-17）：各行に読みのローマ字を2列目として付け足す。照合は fzf の通常の検索に任せる（下の「fzf の通常検索との統合」）
 - `kanaq-cd`：引数で検索語を渡せる（`j keihi`）。候補が1件なら fzf を開かずに移動する
 - zsh への組み込み（2026-12-17）：fzf 標準の Ctrl-T / Alt-C と zoxide（`kanaq-z` / `kanaq-zi`）。下の「zsh への組み込み」
+- PowerShell への組み込みと `kanaq walk`（2026-12-17）：下の同名の節。実機では未確認
 - `kanaq-bm`（ブックマーク）：`list` / `path` / `open` / `add` / `remove` とシェル連携（`bm` / `bme`）
 - 自動テスト：`cargo test` に加え、疑似端末で zsh を動かす `tests/zsh-completion.zsh` と `tests/zsh-bookmarks.zsh`
 
@@ -92,10 +93,10 @@ kanaq/
 kanaq/
 ├── crates/
 │   ├── migemo-core/     ライブラリ: 読み・検索・辞書の読み込みとキャッシュ・データの保存場所
-│   ├── kanaq/           exe: filter / complete / annotate（walk は未実装）
+│   ├── kanaq/           exe: filter / complete / annotate / walk
 │   └── kanaq-bm/        exe: list / path / open / add / remove
 ├── shell/
-│   ├── powershell/      kanaq-cd.ps1 / kanaq-bm.ps1 / cd-completion.ps1（モジュール化は未実施）
+│   ├── powershell/      kanaq-cd.ps1 / kanaq-bm.ps1 / kanaq-fzf.ps1 / kanaq-z.ps1 / cd-completion.ps1（モジュール化は未実施）
 │   ├── zsh/             kanaq-cd.zsh / kanaq-bm.zsh / kanaq-fzf.zsh / kanaq-z.zsh / _cd / _kanaq_files
 │   └── fish/            cd.fish
 ├── tests/               zsh-completion.zsh / zsh-bookmarks.zsh / zsh-fzf.zsh
@@ -162,17 +163,29 @@ find . -type d | kanaq annotate |
   - `kanaq-zi`：fzf のあいまい検索。同点は頻度の高い順。検索語を渡して一致が1件なら fzf を開かない
 - テスト：`tests/zsh-fzf.zsh`（偽の zoxide を使い、利用者の環境に依存しない）
 
-# 今後の課題
+### PowerShell への組み込みと `kanaq walk`（2026-12-17）
 
-- **`kanaq annotate` の PowerShell 連携**（zsh 版は完了。下の「zsh への組み込み」）
-  - PSFzf などの Ctrl-T / Alt-C 相当と zoxide に、zsh 版と同じ形で組み込む
-  - 5.1 では外部コマンドどうしのパイプの文字コードに注意する
+- `kanaq walk`：配下のファイルとフォルダを、浅い順（同じ深さでは名前順）に1行ずつ出力する
+  - PowerShell で探索すると、非力なマシンでは遅い。また、5.1 には `GetRelativePath` がない。そのため、探索も Rust 側に寄せた
+  - `.git` と `node_modules` は既定で除く（`--exclude` で置き換え）。`--dirs` でフォルダだけを出す
+  - シンボリックリンクとジャンクションは一覧に出すが、中には入らない（Windows のユーザーフォルダにあるジャンクションでの無限ループを避ける）
+  - 出力は 50ms ごとに書き出す（長い探索の途中でも fzf に表示される）
+  - mac で約 10.5 万件の探索が約 0.2 秒（`find` は約 0.38 秒）
+- `shell/powershell/kanaq-fzf.ps1`：Ctrl+t（パスの挿入）と Alt+c（移動）。`Set-KanaqFzfKeyHandler` で割り当てる
+  - fzf には `FZF_DEFAULT_COMMAND` として `kanaq walk | kanaq annotate` を一時的に渡し、fzf に実行させる。プロセス間のパイプが PowerShell を通らないので、5.1 の文字コードの問題と、パイプの遅さを避けられる
+  - fzf は `$env:SHELL` があればそれでコマンドを実行する（pwsh だと、引用符で囲んだプログラムのパスを `&` なしで実行できない）。そのため `--with-shell 'cmd /s/c'` で cmd.exe に固定する
+- `shell/powershell/kanaq-z.ps1`：zsh 版と同じ `Invoke-KanaqZ` / `Invoke-KanaqZi`。`z -` は PowerShell 7 のみ（5.1 の `Set-Location` は `-` を扱えない）
+- `kanaq-cd.ps1` の探索も `kanaq walk` に置き換えた
+- PowerShell のスクリプトは、開発環境で動かせないため未確認
+
+# 今後の課題
 
 - **PowerShell 5.1 への対応と Windows 実機での確認**（業務マシンで使う前に必要）
   - PowerShell のスクリプトは、開発環境（mac）に PowerShell がないため、まだ一度も動かしていない
-  - 5.1 の文字コードの扱い（外部コマンドへのパイプが ASCII、`Set-Content` が CP932）と、`GetRelativePath` がない問題への対応が必要
+  - 5.1 の文字コードの扱い（外部コマンドへのパイプが ASCII、`Set-Content` が CP932）への対応は済み（実機では未確認）。`GetRelativePath` を使う箇所は `kanaq walk` に置き換えてなくした
+  - `kanaq-fzf.ps1` / `kanaq-z.ps1` も含め、実機で動作を確認する
   - `shell/powershell/` のスクリプトを1つのモジュール（`.psm1`）にまとめる
-- **`kanaq walk`**（候補の生成と読みの事前作成）：未着手。読みの事前作成は `annotate` で実質的に実現できた。Windows 実機でキー入力ごとの処理時間を測ってから要否を判断する
+- zsh 側（`kanaq-cd.zsh` / `kanaq-fzf.zsh`）も `find` から `kanaq walk` に替えるか検討する。浅い順に出るので、fzf で近いフォルダが先に見える
 - **あいまい検索（fuzzy）と migemo を組み合わせた採点**
   - ASCII だけのあいまい一致は実装済み（上の「単語をまたぐ検索」）。残りは日本語の読みとの組み合わせ
   - 途中を飛ばした入力（`2026te` で `202610_テスト`）に一致させるため。読みに飛び飛びの一致を許すと誤ヒットが増えるので、方法から検討が要る
