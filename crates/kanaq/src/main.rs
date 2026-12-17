@@ -10,6 +10,7 @@ usage: kanaq <command> [options]
 commands:
   filter    rank stdin lines against a romaji query (for fzf's reload hook)
   complete  print shell completion candidates for a path token
+  annotate  append each stdin line's romaji reading as a second column (for fzf's own matcher)
 ";
 
 fn main() {
@@ -22,6 +23,7 @@ fn main() {
     let result = match command.as_str() {
         "filter" => commands::filter::run(args),
         "complete" => commands::complete::run(args),
+        "annotate" => commands::annotate::run(args),
         "help" | "-h" | "--help" => {
             print!("{USAGE}");
             return;
