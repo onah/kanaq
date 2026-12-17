@@ -80,6 +80,7 @@ kanaq/
   - スペースで区切った各語がすべて一致すれば採用する（`this pen` → `This Is A Pen`）
   - ASCII 部分だけ、fzf のようなあいまい一致を許す（`TIPen` → `This Is A Pen`）。連続一致より下に並べる
   - あいまい一致は `kanaq filter` のみ。日本語の読みには適用しない（誤ヒットが増えるため）。Tab 補完は無効
+- `kanaq annotate`（2026-12-17）：各行に読みのローマ字を2列目として付け足す。照合は fzf の通常の検索に任せる（下の「fzf の通常検索との統合」）
 - `kanaq-cd`：引数で検索語を渡せる（`j keihi`）。候補が1件なら fzf を開かずに移動する
 - `kanaq-bm`（ブックマーク）：`list` / `path` / `open` / `add` / `remove` とシェル連携（`bm` / `bme`）
 - 自動テスト：`cargo test` に加え、疑似端末で zsh を動かす `tests/zsh-completion.zsh` と `tests/zsh-bookmarks.zsh`
@@ -90,7 +91,7 @@ kanaq/
 kanaq/
 ├── crates/
 │   ├── migemo-core/     ライブラリ: 読み・検索・辞書の読み込みとキャッシュ・データの保存場所
-│   ├── kanaq/           exe: filter / complete（walk は未実装）
+│   ├── kanaq/           exe: filter / complete / annotate（walk は未実装）
 │   └── kanaq-bm/        exe: list / path / open / add / remove
 ├── shell/
 │   ├── powershell/      kanaq-cd.ps1 / kanaq-bm.ps1 / cd-completion.ps1（モジュール化は未実施）
@@ -116,13 +117,52 @@ kanaq/
   - 環境変数 `KANAQ_BM_OPENER` で開くプログラムを差し替えられる（テストでも使用）
 - HTTP と TLS を含むため、`kanaq` 本体とは別の exe にしている（`kanaq` 約 0.8MB、`kanaq-bm` 約 3.9MB）
 
+## fzf の通常検索との統合（2026-12-17）
+
+fzf の通常の動き（ファイルを探しながら、見つかった分から順に表示して絞り込む）を、migemo でも使えるようにする。
+
+- fzf には照合方法を差し替える仕組みがない。`kanaq filter` + `reload` の方式は、先に候補をすべて集める必要があり、キー入力ごとに kanaq を起動し直す
+- そこで `kanaq annotate` は、各行に読みのローマ字を2列目として付け足すだけにし、照合は fzf の通常の検索に任せる
+
+```
+find . -type d | kanaq annotate |
+  fzf --delimiter '\t' --nth 2 --accept-nth 1 --color nth:dim
+```
+
+- 読みの列は、元の行のかな・漢字の部分だけをローマ字に置き換えたもの（`経費/2026` → `keihi/2026`）
+  - ASCII・記号・辞書にない漢字はそのまま残す。fzf の検索対象を読みの列だけにしても、数字や IME で打った漢字で一致する
+  - 綴りはヘボン式（`shi` / `chi` / `tsu` / `fu` / `ji`）。`si` などの別の綴りでは一致しない
+- fzf の `--with-nth` で読みの列を隠すと、検索の対象からも外れる。そのため、読みの列は `--color nth:dim` で薄く表示する
+- `--accept-nth` が必要なため、fzf 0.60 以降を前提にする
+- 入力が途切れたときにだけ出力をまとめて書き出す（探しながら表示できるようにしつつ、書き出しの回数を減らす）
+- 元の行はバイト列のまま出力する（UTF-8 でないパスも壊さない）
+
+### `kanaq filter` との使い分け
+
+| | `annotate` + fzf の検索 | `filter` + reload |
+|---|---|---|
+| 探しながらの表示 | できる | できない（先にすべて探す） |
+| キー入力ごとの処理 | 軽い（fzf の検索だけ） | kanaq を毎回起動する |
+| 検索の正確さ | fzf のあいまい検索（誤ヒットはやや多い） | migemo の規則どおり（綴りの揺れを吸収、誤ヒットは少ない） |
+| 向いている用途 | 配下のファイルやフォルダ全体（Ctrl-T、Alt-C）、zoxide | ブックマーク、Tab 補完、候補の少ない一覧 |
+
+- 誤ヒットはやや増えるが、許容する（2026-12-17 決定）
+  - `--exact` を既定にしたり、別の綴りの読みも列に足したりする中間案は採らない
+- fzf のような画面を自作し、`filter` の照合で絞り込む案は保留する
+  - 自作すれば誤ヒットは減る。一方で、Windows の端末の扱いや fzf の機能の作り直しが重く、一度撤去した TUI（`tui-final`）を作り直すことになる
+  - `annotate` を実際に使ってみて、精度が足りないと分かったら改めて検討する（照合は `migemo-core` をそのまま使える）
+
 # 今後の課題
+
+- **`kanaq annotate` のシェル連携**
+  - zsh：fzf 標準の Ctrl-T / Alt-C（`FZF_CTRL_T_COMMAND` などの環境変数）と zoxide（`zoxide query -l`）への組み込み例。あわせて `tests/` に端末を使ったテストを足す
+  - PowerShell：同じ連携。5.1 では外部コマンドどうしのパイプの文字コードに注意する
 
 - **PowerShell 5.1 への対応と Windows 実機での確認**（業務マシンで使う前に必要）
   - PowerShell のスクリプトは、開発環境（mac）に PowerShell がないため、まだ一度も動かしていない
   - 5.1 の文字コードの扱い（外部コマンドへのパイプが ASCII、`Set-Content` が CP932）と、`GetRelativePath` がない問題への対応が必要
   - `shell/powershell/` のスクリプトを1つのモジュール（`.psm1`）にまとめる
-- **`kanaq walk`**（候補の生成と読みの事前作成）：未着手。Windows 実機でキー入力ごとの処理時間を測ってから要否を判断する
+- **`kanaq walk`**（候補の生成と読みの事前作成）：未着手。読みの事前作成は `annotate` で実質的に実現できた。Windows 実機でキー入力ごとの処理時間を測ってから要否を判断する
 - **あいまい検索（fuzzy）と migemo を組み合わせた採点**
   - ASCII だけのあいまい一致は実装済み（上の「単語をまたぐ検索」）。残りは日本語の読みとの組み合わせ
   - 途中を飛ばした入力（`2026te` で `202610_テスト`）に一致させるため。読みに飛び飛びの一致を許すと誤ヒットが増えるので、方法から検討が要る

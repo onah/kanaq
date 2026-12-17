@@ -18,6 +18,8 @@ Crates live under `crates/`; shell integration scripts live under
   - `kanaq filter`: stdin -> stdout filter driven by fzf's `reload` hook
   - `kanaq complete`: shell completion helper (zsh / fish / PowerShell
     adapters in `shell/`)
+  - `kanaq annotate`: appends each stdin line's romaji reading as a second
+    column, so fzf's own (streaming) matcher can search it
 - `kanaq-bm`: bookmarks picked with fzf (see [Bookmarks](#bookmarks-kanaq-bm));
   a separate binary because fetching page titles needs HTTP/TLS
 
@@ -151,6 +153,27 @@ Give it a query to start from, like zoxide's `z foo`: `j keihi` opens fzf alread
 Either way, an excluded directory is pruned -- never descended into -- not just hidden from the results, so excluding `node_modules` also skips walking everything underneath it.
 
 Under the hood: the directory tree is walked once per invocation into a temp file, and fzf runs with `--disabled` (its own filter off), re-ranking that same snapshot through `kanaq filter` on every keystroke -- so filtering stays fast even on a large tree, since only the (cheap) ranking step repeats, not the (expensive) tree walk.
+
+## Streaming search: kanaq annotate + fzf
+
+`kanaq filter` needs the whole candidate list up front. To keep fzf's usual
+behavior instead -- listing files while it searches them -- let fzf do the
+matching and have `kanaq annotate` add a romaji reading column for it to
+search:
+
+```sh
+find . -type d | kanaq annotate |
+  fzf --delimiter '\t' --nth 2 --accept-nth 1 --color nth:dim
+```
+
+Each line comes out as `<original>\t<reading>`, where the reading is the
+original with kana and kanji spelled in Hepburn romaji (`keihi/2026` for a
+`経費/2026` folder); ASCII, symbols, and kanji missing from the
+dictionary are kept as written. fzf searches only the reading (`--nth 2`),
+shows it dimmed, and prints only the original (`--accept-nth 1`, fzf 0.60 or
+later). fzf's fuzzy matching gives more stray hits than `kanaq filter`, and
+other spellings (`si` for `shi`) don't match; see
+`docs/new_function_design_ja.md` for when to use which.
 
 ## Bookmarks: kanaq-bm
 
