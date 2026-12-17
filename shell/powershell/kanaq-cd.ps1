@@ -24,7 +24,8 @@
 # pruned from the walk (semicolon-separated, default ".git;node_modules").
 # A pruned directory is never descended into, same as `find -prune` in the
 # zsh version -- so excluding node_modules also skips walking everything
-# underneath it, not just hiding it from the results.
+# underneath it, not just hiding it from the results. The walk itself is
+# `kanaq walk`, which is much quicker than walking the tree in PowerShell.
 
 # kanaq and kanaq-bm read and write UTF-8, but Windows PowerShell 5.1 talks to
 # native commands in the console code page (CP932 on Japanese Windows), which
@@ -50,32 +51,6 @@ function Exit-KanaqUtf8 {
     $global:OutputEncoding = $Saved.Pipe
 }
 
-function Get-KanaqCdCandidate {
-    param([string[]]$ExcludeDirs)
-
-    $root = (Get-Location).ProviderPath
-    $stack = [System.Collections.Generic.Stack[System.IO.DirectoryInfo]]::new()
-    $stack.Push([System.IO.DirectoryInfo]::new($root))
-
-    while ($stack.Count -gt 0) {
-        $dir = $stack.Pop()
-        $children = $null
-        try {
-            $children = $dir.GetDirectories()
-        }
-        catch {
-            continue
-        }
-        foreach ($child in $children) {
-            if ($ExcludeDirs -contains $child.Name) {
-                continue
-            }
-            Write-Output ([System.IO.Path]::GetRelativePath($root, $child.FullName))
-            $stack.Push($child)
-        }
-    }
-}
-
 function Invoke-KanaqCd {
     param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Query)
 
@@ -91,11 +66,14 @@ function Invoke-KanaqCd {
         return
     }
 
-    $excludeDirs = if ($env:KANAQ_CD_EXCLUDE_DIRS) {
-        $env:KANAQ_CD_EXCLUDE_DIRS -split ';'
-    }
-    else {
-        @('.git', 'node_modules')
+    # `kanaq walk` skips .git and node_modules unless told otherwise. Empty
+    # names are dropped: older PowerShell drops empty-string arguments to
+    # native commands, which would shift the next argument into place.
+    $walkArgs = @('walk', '--dirs')
+    if ($env:KANAQ_CD_EXCLUDE_DIRS) {
+        foreach ($name in $env:KANAQ_CD_EXCLUDE_DIRS -split ';' | Where-Object { $_ }) {
+            $walkArgs += @('--exclude', $name)
+        }
     }
 
     $utf8 = [System.Text.UTF8Encoding]::new($false)
@@ -106,7 +84,7 @@ function Invoke-KanaqCd {
         # Walk the tree once per invocation, not once per keystroke -- fzf's
         # `reload` below just re-ranks this static snapshot through
         # `kanaq filter`, which is what keeps each keystroke fast.
-        [System.IO.File]::WriteAllLines($tmp.FullName, [string[]]@(Get-KanaqCdCandidate -ExcludeDirs $excludeDirs), $utf8)
+        [System.IO.File]::WriteAllLines($tmp.FullName, [string[]]@(& $kanaqBin @walkArgs), $utf8)
 
         if ($queryText) {
             $hits = @([System.IO.File]::ReadAllLines($tmp.FullName, $utf8) | & $kanaqBin filter -- $queryText)
